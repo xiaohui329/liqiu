@@ -1,0 +1,1464 @@
+local repo = 'https://raw.githubusercontent.com/deividcomsono/Obsidian/main/'
+local Library = loadstring(game:HttpGet(repo .. 'Library.lua'))()
+local ThemeManager = loadstring(game:HttpGet(repo .. 'addons/ThemeManager.lua'))()
+local SaveManager = loadstring(game:HttpGet(repo .. 'addons/SaveManager.lua'))()
+
+Library.ShowToggleFrameInKeybinds = true
+Library.ShowCustomCursor = true
+Library.NotifySide = "Right"
+
+local Window = Library:CreateWindow({
+    Title = 'Stras lua dev',
+    Footer = "luau",
+    Center = true,
+    AutoShow = true,
+    Resizable = true,
+    ShowCustomCursor = true,
+    NotifySide = "Right",
+    TabPadding = 8,
+    MenuFadeTime = 0
+})
+
+local Tabs = {
+    Main = Window:AddTab('主要', 'house'),
+    ["UI Settings"] = Window:AddTab('UI 调试', 'settings')
+}
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local VirtualUser = game:GetService("VirtualUser")
+
+local lp = game:GetService("Players").LocalPlayer
+local l = lp.PlayerGui.Backpack.Holder.Locker
+
+lp.PlayerGui.Backpack:GetPropertyChangedSignal("Enabled"):Connect(function()
+	if lp.PlayerGui.Backpack.Enabled then
+		l.Visible = true
+	end
+end)
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local devv = require(ReplicatedStorage:WaitForChild("devv"))
+local loadModule = devv.load
+local v3item = loadModule("v3item")
+local Signal = require(ReplicatedStorage.devv.client.Helpers.remotes.Signal)
+local FireServer = Signal.FireServer
+local InvokeServer = Signal.InvokeServer
+local Inventory = v3item.inventory
+local items = Inventory.items
+
+local function tableFind(tbl, value)
+    for _, v in pairs(tbl) do
+        if v == value then return true end
+    end
+    return false
+end
+
+local function GUID()
+    return devv.load("GUID")()
+end
+
+local function getGuid(name)
+    for _, v in pairs(items) do
+        if v.name == name then
+            return v.guid
+        end
+    end
+end
+
+local function getRoot(character)
+    return character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart"))
+end
+
+local function refreshItems()
+    items = Inventory.items
+end
+
+local function bankCashExists()
+    local bank = workspace:FindFirstChild("BankRobbery")
+    if not bank then return false end
+    local bankCash = bank:FindFirstChild("BankCash")
+    if not bankCash then return false end
+    local cash = bankCash:FindFirstChild("Cash")
+    return cash and #cash:GetChildren() > 0
+end
+
+local idleLocations = {
+    ["TeTraX"] = CFrame.new(1653.397216796875, -16.95315170288086, -530.3738403320312),
+}
+local currentIdleName = "TeTraX"
+local currentMode = "Normal"
+local function getCurrentIdleCF()
+    return idleLocations[currentIdleName] or idleLocations["TeTraX"]
+end
+
+local lockpickBuyLocation = CFrame.new(659.280029, 5.50683689, -716.48999, -1.1920929e-07, 0, -1.00000012, 0, 1, 0, 1.00000012, 0, -1.1920929e-07)
+local grenadeBuyLocation = CFrame.new(659.044739, 5.77163315, -706.697632, -1.1920929e-07, 0, -1.00000012, 0, 1, 0, 1.00000012, 0, -1.1920929e-07)
+local bombThrowLocation = CFrame.new(1129.0994873046875, 14.843579292297363, -354.19488525390625)
+local bombTargetPosition = Vector3.new(1124.0853271484, 5.3128666877747, -357.68710327148)
+local afterExplosionWaitLocation = CFrame.new(1112.95142, 16.6149864, -331.99646, 0, 0, -1, 0, 1, 0, 1, 0, 0)
+local vestBuyLocation = CFrame.new(659.063477, 6.21583509, -684.365051, -1.1920929e-07, 0, -1.00000012, 0, 1, 0, 1.00000012, 0, -1.1920929e-07)
+local bandageBuyLocation = CFrame.new(1168.04468, 25.0443974, -972.782654, 0, 0, -1, 0, 1, 0, 1, 0, 0)
+
+local itemPickupFolder = workspace.Game.Entities:FindFirstChild("ItemPickup")
+local itemMap = {}
+local function updateItemCache()
+    itemMap = {}
+    local children = workspace.Game.Entities.ItemPickup:GetChildren()
+    for _, model in pairs(children) do
+        for _, v in pairs(model:GetChildren()) do
+            if v:IsA("MeshPart") or v:IsA("Part") then
+                local prompt = v:FindFirstChildOfClass("ProximityPrompt")
+                if prompt and prompt.ObjectText then
+                    itemMap[prompt.ObjectText] = { part = v, prompt = prompt }
+                end
+            end
+        end
+    end
+end
+if itemPickupFolder then
+    updateItemCache()
+    itemPickupFolder.ChildAdded:Connect(updateItemCache)
+    itemPickupFolder.ChildRemoved:Connect(updateItemCache)
+end
+
+local function Autoitem(itemName)
+    local data = itemMap[itemName]
+    if data then
+        local char = LocalPlayer.Character
+        local root = getRoot(char)
+        if root then
+            root.CFrame = data.part.CFrame
+            data.prompt.RequiresLineOfSight = false
+            data.prompt.HoldDuration = 0
+            fireproximityprompt(data.prompt)
+            return true
+        end
+    end
+    return false
+end
+
+local FromATM, FromBank = false, false
+local autoxybs, autoptbs, automoney, card = false, false, false, false
+local autobx, autoTreasure = false, false
+local autoUnlockEnabled = false
+local unlockAuraConnection = nil
+local cashAuraEnabled = false
+local itemAuraEnabled = false
+local cashAuraConnection = nil
+local itemAuraConnection = nil
+local autoSellEnabled = false
+local autoSellTask = nil
+local autoCashRegister = false
+local autoGemRubble = false
+local gemRubbleCooldown = 0
+local gemRubbleCooldownTime = 30
+local autoCleanEnabled = false
+local treasureFarmEnabled = false
+local autoWorkEnabled = false
+local busy = false
+local itemAuraTimer = 0
+local ITEM_AURA_INTERVAL = 0.1
+
+local autovest = false
+local autohealth = false
+local antiGrabEnabled = true
+local antiSitEnabled = true
+local antiIdle = true
+local antivoidEnabled = false
+local antivoidConnection = nil
+local noclipEnabled = false
+
+local maskLocations = {
+    ["外科医生口罩"] = CFrame.new(1160.00659, 4.65769672, -975.317871, 0, 0, -1, 0, 1, 0, 1, 0, 0)
+}
+local selectedMaskType = "外科医生口罩"
+local maskAutoBuy = true
+local maskNames = {
+    ["外科医生口罩"] = "Surgeon Mask"
+}
+local autokz = false
+local maskBuying = false
+local AntiAdmin = false
+local fovConnection = nil
+local antiSitConnection = nil
+
+local function ensureItem(itemName, buyLocation)
+    for _, v in pairs(items) do
+        if v.name == itemName then return v.guid end
+    end
+    local root = getRoot(LocalPlayer.Character)
+    if root then
+        local originalCF = root.CFrame
+        root.CFrame = buyLocation
+        local lockConn = RunService.Heartbeat:Connect(function()
+            if root and root.Parent then
+                root.CFrame = buyLocation
+                root.Velocity = Vector3.zero
+                root.RotVelocity = Vector3.zero
+            end
+        end)
+        task.wait(0.5)
+        InvokeServer("attemptPurchase", itemName)
+        task.wait(0.5)
+        if lockConn then lockConn:Disconnect() end
+        root.CFrame = originalCF
+    end
+    for _, v in pairs(items) do
+        if v.name == itemName then return v.guid end
+    end
+    return nil
+end
+
+local function buyMaskIfNeeded()
+    if not maskAutoBuy or maskBuying then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local maskName = maskNames[selectedMaskType]
+    if not maskName then return end
+    if char:FindFirstChild(maskName) then return end
+
+    local existingGuid = getGuid(maskName)
+    if existingGuid then
+        FireServer("equip", existingGuid)
+        FireServer("wearMask", existingGuid)
+        return
+    end
+
+    maskBuying = true
+    local root = getRoot(char)
+    if root then
+        local buyLoc = maskLocations[selectedMaskType]
+        root.CFrame = buyLoc
+        local lockConn = RunService.Heartbeat:Connect(function()
+            if root and root.Parent then
+                root.CFrame = buyLoc
+                root.Velocity = Vector3.zero
+                root.RotVelocity = Vector3.zero
+            end
+        end)
+        task.wait(0.01)
+        InvokeServer("attemptPurchase", maskName)
+        task.wait(0.01)
+        if lockConn then lockConn:Disconnect() end
+        for _, v in pairs(items) do
+            if v.name == maskName then
+                FireServer("equip", v.guid)
+                FireServer("wearMask", v.guid)
+                break
+            end
+        end
+        if currentMode == "AFK" and not autoWorkEnabled then
+            root.CFrame = getCurrentIdleCF()
+        end
+    end
+    maskBuying = false
+end
+
+local function runATMPhase()
+    local atms = workspace:FindFirstChild("ATMs")
+    if not atms then return end
+    local root = getRoot(LocalPlayer.Character)
+    if not root then return end
+
+    local originalCF = root.CFrame
+
+    local nearestATM, nearestDist = nil, math.huge
+    for _, atm in ipairs(atms:GetChildren()) do
+        if atm:IsA("Model") and (atm:GetAttribute("health") or 0) ~= 0 then
+            local main = atm:FindFirstChild("Main")
+            if main and main:IsA("BasePart") then
+                local dist = (root.Position - main.Position).Magnitude
+                if dist < nearestDist then
+                    nearestDist = dist
+                    nearestATM = atm
+                end
+            end
+        end
+    end
+    if not nearestATM then return end
+
+    local main = nearestATM:FindFirstChild("Main")
+    local targetPos = main.Position + Vector3.new(0, -4, 0)
+    local backDir = -main.CFrame.LookVector
+    local yaw = math.atan2(backDir.X, backDir.Z)
+    local targetCF = CFrame.new(targetPos) * CFrame.Angles(math.rad(90), 0, yaw)
+
+    local lockConn = RunService.Heartbeat:Connect(function()
+        if root and root.Parent then
+            root.CFrame = targetCF
+            root.Velocity = Vector3.zero
+            root.RotVelocity = Vector3.zero
+        end
+    end)
+
+    task.wait(0.4)
+    nearestATM:SetAttribute("health", 0)
+    task.wait(0.9)
+
+    if lockConn then lockConn:Disconnect() end
+
+    if currentMode == "AFK" and not autoWorkEnabled then
+        root.CFrame = getCurrentIdleCF()
+    else
+        root.CFrame = originalCF
+    end
+end
+
+local function tryBankHeist()
+    local bank = workspace:FindFirstChild("BankRobbery")
+    if not bank then return false end
+    local cashFolder = bank:FindFirstChild("BankCash") and bank.BankCash:FindFirstChild("Cash")
+    if not cashFolder or #cashFolder:GetChildren() == 0 then return false end
+
+    local adjustedGrenadeLoc = CFrame.new(grenadeBuyLocation.Position + Vector3.new(0, -2, 0))
+    local fragGuid = ensureItem("Frag", adjustedGrenadeLoc)
+    if not fragGuid then return false end
+
+    local root = getRoot(LocalPlayer.Character)
+    if not root then return false end
+
+    local originalCF = root.CFrame
+
+    root.CFrame = bombThrowLocation
+    local throwLockConn = RunService.Heartbeat:Connect(function()
+        if root and root.Parent then
+            root.CFrame = bombThrowLocation
+            root.Velocity = Vector3.zero
+            root.RotVelocity = Vector3.zero
+        end
+    end)
+
+    task.wait(0.3)
+    FireServer("equip", fragGuid)
+    task.wait(0.1)
+    local direction = (bombTargetPosition - root.Position).Unit
+    FireServer("throwItem", fragGuid, direction, bombTargetPosition)
+    FireServer("removeItem", fragGuid)
+
+    task.wait(4)
+
+    if throwLockConn then throwLockConn:Disconnect() end
+
+    bank = workspace:FindFirstChild("BankRobbery")
+    if not bank then return false end
+    local promptPart = bank:FindFirstChild("BankCash") and bank.BankCash:FindFirstChild("Main")
+    local prompt = promptPart and promptPart:FindFirstChild("Attachment") and promptPart.Attachment:FindFirstChild("ProximityPrompt")
+    if not prompt or not prompt.Enabled then return false end
+
+    root = getRoot(LocalPlayer.Character)
+    if not root then return false end
+
+    local lockPos = (afterExplosionWaitLocation * CFrame.new(0, 0, -4)).Position
+    local lockCF = CFrame.new(lockPos) * CFrame.Angles(math.rad(90), 0, 0)
+    root.CFrame = lockCF
+    local lockConn = RunService.Heartbeat:Connect(function()
+        local currentRoot = getRoot(LocalPlayer.Character)
+        if currentRoot and currentRoot.Parent then
+            currentRoot.CFrame = lockCF
+            currentRoot.Velocity = Vector3.zero
+            currentRoot.RotVelocity = Vector3.zero
+        end
+    end)
+    task.wait(1.5)
+    if lockConn then lockConn:Disconnect() end
+
+    local collectCF = CFrame.new((bank.BankCash.Pallet.CFrame * CFrame.new(0, -2, 0)).Position) * CFrame.Angles(math.rad(90), 0, 0)
+    root.CFrame = collectCF
+    local collectLockConn = RunService.Heartbeat:Connect(function()
+        local currentRoot = getRoot(LocalPlayer.Character)
+        if currentRoot and currentRoot.Parent then
+            currentRoot.CFrame = collectCF
+            currentRoot.Velocity = Vector3.zero
+            currentRoot.RotVelocity = Vector3.zero
+        end
+    end)
+
+    local cashConnection
+    cashConnection = RunService.Heartbeat:Connect(function()
+        if not cashFolder or not cashFolder.Parent or #cashFolder:GetChildren() == 0 then
+            if cashConnection then cashConnection:Disconnect() end
+            return
+        end
+        pcall(function() fireproximityprompt(prompt) end)
+    end)
+
+    repeat task.wait(0.2) until not prompt.Enabled or #cashFolder:GetChildren() == 0
+    if cashConnection then cashConnection:Disconnect() end
+    if collectLockConn then collectLockConn:Disconnect() end
+
+    root = getRoot(LocalPlayer.Character)
+    if root then
+        if currentMode == "AFK" and not autoWorkEnabled then
+            root.CFrame = getCurrentIdleCF()
+        else
+            root.CFrame = originalCF
+        end
+    end
+    return true
+end
+
+local function executeCashRegister()
+    local regFolder = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Props") and workspace.Game.Props:FindFirstChild("CashRegister")
+    if not regFolder then return false end
+    local aliveRegs = {}
+    for _, v in pairs(regFolder:GetChildren()) do
+        if v:IsA("Model") and v:GetAttribute("state") ~= "destroyed" then
+            table.insert(aliveRegs, v)
+        end
+    end
+    if #aliveRegs == 0 then return false end
+
+    local fistsGuid = getGuid("Fists")
+    if not fistsGuid then return false end
+
+    local root = getRoot(LocalPlayer.Character)
+    if not root then return false end
+
+    for _, target in ipairs(aliveRegs) do
+        if not autoCashRegister then break end
+        local targetCFrame = target.WorldPivot * CFrame.new(0, -3, 0) * CFrame.Angles(math.rad(90), 0, 0)
+        root.CFrame = targetCFrame
+        FireServer("equip", fistsGuid)
+        local lockConn = RunService.Heartbeat:Connect(function()
+            if root and root.Parent then
+                root.CFrame = targetCFrame
+                root.Velocity = Vector3.zero
+                root.RotVelocity = Vector3.zero
+            end
+        end)
+        local startTime = tick()
+        while tick() - startTime < 1 do
+            if not autoCashRegister then break end
+            for _, reg in ipairs(aliveRegs) do
+                local rGuid = reg:GetAttribute("guid")
+                if rGuid and reg:GetAttribute("state") ~= "destroyed" and (root.Position - reg.WorldPivot.Position).Magnitude <= 30 then
+                    pcall(function()
+                        local attackName = tostring(getupvalue(Signal.FireServer, 1)["attackMeleeHit"])
+                        game:GetService("ReplicatedStorage").devv.remoteStorage[attackName]:FireServer("prop", {meleeType = "meleepunch", guid = rGuid})
+                    end)
+                end
+            end
+            task.wait(0.1)
+        end
+        if lockConn then lockConn:Disconnect() end
+    end
+    return true
+end
+
+local function tryGemRubble()
+    local rubble = workspace:FindFirstChild("GemRobbery") and workspace.GemRobbery:FindFirstChild("Rubble")
+    if not rubble or not rubble:IsDescendantOf(workspace) then return false end
+
+    local tntGuid = getGuid("TNT")
+    if not tntGuid then
+        local root = getRoot(LocalPlayer.Character)
+        if not root then return false end
+        local originalCF = root.CFrame
+        local targetCF = CFrame.new(grenadeBuyLocation.Position + Vector3.new(0, -2, 0))
+        root.CFrame = targetCF
+        local lockConn = RunService.Heartbeat:Connect(function()
+            if root and root.Parent then
+                root.CFrame = targetCF
+                root.Velocity = Vector3.zero
+                root.RotVelocity = Vector3.zero
+            end
+        end)
+        task.wait(0.01)
+        InvokeServer("attemptPurchase", "TNT")
+        task.wait(0.01)
+        if lockConn then lockConn:Disconnect() end
+        refreshItems()
+        tntGuid = getGuid("TNT")
+        root.CFrame = originalCF
+        if not tntGuid then return false end
+    end
+
+    local root = getRoot(LocalPlayer.Character)
+    if not root then return false end
+    local originalCF = root.CFrame
+
+    local standCFrame = CFrame.new(1694, 22, -725)
+    local throwTarget = Vector3.new(1700, 16, -721)
+
+    root.CFrame = standCFrame
+    FireServer("equip", tntGuid)
+    task.wait(0.2)
+    FireServer("throwItem", tntGuid, Vector3.new(5.2, 29.9, 79.3), throwTarget)
+    task.wait(0.5)
+    FireServer("removeItem", tntGuid)
+
+    if currentMode == "AFK" and not autoWorkEnabled then
+        root.CFrame = getCurrentIdleCF()
+    else
+        root.CFrame = originalCF
+    end
+    return true
+end
+
+local function runItemFindPhase()
+    if bankCashExists() then return false end
+    local did = false
+    if autoxybs then
+        if Autoitem("Diamond") then did = true end
+        if Autoitem("Void Gem") then did = true end
+        if Autoitem("Dark Matter Gem") then did = true end
+        if Autoitem("Rollie") then did = true end
+        if Autoitem("Gold Crown") then did = true end
+        if Autoitem("Gold Cup") then did = true end
+        if Autoitem("Pearl Necklace") then did = true end
+    end
+    if autoptbs then
+        if Autoitem("Amethyst") then did = true end
+        if Autoitem("Sapphire") then did = true end
+        if Autoitem("Emerald") then did = true end
+        if Autoitem("Topaz") then did = true end
+        if Autoitem("Ruby") then did = true end
+        if Autoitem("Gold Bar") then did = true end
+    end
+    if automoney then
+        if Autoitem("Money Printer") then did = true end
+    end
+    if card then
+        local has = false
+        for _, v in pairs(items) do if v.name == "Military Armory Keycard" then has = true break end end
+        if not has then
+            if Autoitem("Military Armory Keycard") then did = true end
+        end
+    end
+    return did
+end
+
+local function runSafePhase()
+    if bankCashExists() then return false end
+    local lockGuid = getGuid("Lockpick")
+    if not lockGuid then
+        local root = getRoot(LocalPlayer.Character)
+        if root then
+            local originalCF = root.CFrame
+            local targetCF = CFrame.new(lockpickBuyLocation.Position + Vector3.new(0, -2, 0))
+            root.CFrame = targetCF
+            local lockConn = RunService.Heartbeat:Connect(function()
+                if root and root.Parent then
+                    root.CFrame = targetCF
+                    root.Velocity = Vector3.zero
+                    root.RotVelocity = Vector3.zero
+                end
+            end)
+            task.wait(0.01)
+            InvokeServer("attemptPurchase", "Lockpick")
+            task.wait(0.01)
+            if lockConn then lockConn:Disconnect() end
+            refreshItems()
+            root.CFrame = originalCF
+        end
+        return false
+    end
+
+    local chestTypes = {"SmallSafe","MediumSafe","LargeSafe","JewelSafe","GoldJewelSafe"}
+    for _, ct in pairs(chestTypes) do
+        local folder = workspace.Game.Entities:FindFirstChild(ct)
+        if folder then
+            for _, chest in pairs(folder:GetChildren()) do
+                if chest.PrimaryPart then
+                    local prompt = chest:FindFirstChild("ProximityPrompt", true)
+                    if prompt and prompt.Enabled then
+                        local root = getRoot(LocalPlayer.Character)
+                        if root then
+                            local originalCF = root.CFrame
+                            local lockCF = CFrame.new(chest.PrimaryPart.Position - Vector3.new(0,3,0)) * CFrame.Angles(math.rad(90), 0, 0)
+                            root.CFrame = lockCF
+
+                            local lockConn = RunService.Heartbeat:Connect(function()
+                                if root and root.Parent then
+                                    root.CFrame = lockCF
+                                    root.Velocity = Vector3.zero
+                                    root.RotVelocity = Vector3.zero
+                                end
+                            end)
+
+                            fireproximityprompt(prompt)
+                            task.wait(3.0)
+
+                            if lockConn then lockConn:Disconnect() end
+                            if currentMode == "AFK" and not autoWorkEnabled then
+                                root.CFrame = getCurrentIdleCF()
+                            else
+                                root.CFrame = originalCF
+                            end
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function runTreasurePhase()
+    return false
+end
+
+local function startUnlockAura()
+    if unlockAuraConnection then unlockAuraConnection:Disconnect() end
+    unlockAuraConnection = RunService.Heartbeat:Connect(function()
+        if not autoUnlockEnabled then return end
+        local char = LocalPlayer.Character
+        local root = getRoot(char)
+        if not root then return end
+
+        local lockGuid = getGuid("Lockpick")
+        if not lockGuid then
+            InvokeServer("attemptPurchase", "Lockpick")
+        end
+
+        local safeTypes = {"LargeSafe", "MediumSafe", "SmallSafe", "JewelSafe", "GoldJewelSafe"}
+        for _, safeType in ipairs(safeTypes) do
+            local folder = workspace.Game.Entities:FindFirstChild(safeType)
+            if folder then
+                for _, safe in pairs(folder:GetChildren()) do
+                    if safe:FindFirstChild("ProximityPrompt", true) then
+                        local distance = (root.Position - safe:GetPivot().Position).Magnitude
+                        if distance <= 45 then
+                            pcall(function()
+                                fireproximityprompt(safe:FindFirstChild("ProximityPrompt", true))
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function stopUnlockAura()
+    if unlockAuraConnection then
+        unlockAuraConnection:Disconnect()
+        unlockAuraConnection = nil
+    end
+end
+
+local function startCashAura()
+    cashAuraConnection = RunService.Heartbeat:Connect(function()
+        if not cashAuraEnabled then return end
+        local root = getRoot(LocalPlayer.Character)
+        if not root then return end
+        local cashBundles = workspace.Game.Entities.CashBundle
+        for _, cash in pairs(cashBundles:GetChildren()) do
+            if not cashAuraEnabled then break end
+            local part = cash:FindFirstChildOfClass("Part")
+            if part and (root.Position - part.Position).Magnitude <= 30 then
+                local clickDetector = cash:FindFirstChildOfClass("ClickDetector") or part:FindFirstChildOfClass("ClickDetector")
+                if clickDetector then
+                    fireclickdetector(clickDetector)
+                end
+            end
+        end
+    end)
+end
+
+local function stopCashAura()
+    if cashAuraConnection then
+        cashAuraConnection:Disconnect()
+        cashAuraConnection = nil
+    end
+end
+
+local valuableItems = {
+    "Dark Matter Gem", "Void Gem", "Diamond Ring", "Diamond", "Rollie",
+    "Watch", "Glock 18", "AR-15", "Amethyst", "Sapphire",
+    "Ruby", "AK-47", "Glock",
+    "Raygun", "Gold AK-47", "Gold Deagle", "AS Val", "AUG", "Acid Gun",
+    "P90", "RPK", "Sawn Off", "Scar L", "Saiga 12", "Tommy Gun",
+    "Double Barrel", "Deagle", "Dragunov", "Flamethrower", "M249 SAW",
+    "MP7", "Minigun", "M4A1", "Barrett M107", "Gravity Gun",
+    "Gold Lucky Block", "Orange Lucky Block", "Purple Lucky Block",
+    "Green Lucky Block", "Red Lucky Block", "Blue Lucky Block",
+    "Treasure Map", "Pearl Necklace", "Military Armory Keycard",
+    "Police Armory Keycard", "Money Printer", "RPG", "Trident",
+    "Gold Crown", "Gold Cup", "Heavy Vest", "Military Vest",
+    "Electronics", "Weapon Parts", "Gold Bar"
+}
+
+local function startItemAura()
+    if itemAuraConnection then itemAuraConnection:Disconnect(); itemAuraConnection = nil end
+    itemAuraTimer = 0
+    itemAuraConnection = RunService.Heartbeat:Connect(function(deltaTime)
+        if not itemAuraEnabled then return end
+        itemAuraTimer = itemAuraTimer + deltaTime
+        if itemAuraTimer < ITEM_AURA_INTERVAL then return end
+        itemAuraTimer = 0
+
+        local root = getRoot(LocalPlayer.Character)
+        if not root then return end
+        local itemPickup = workspace.Game.Entities.ItemPickup
+        for _, item in pairs(itemPickup:GetChildren()) do
+            if not itemAuraEnabled then break end
+            local mainPart = item:FindFirstChildOfClass("Part") or item:FindFirstChildWhichIsA("BasePart")
+            if mainPart and (root.Position - mainPart.Position).Magnitude <= 27 then
+                local itemName = item:GetAttribute("itemName") or (mainPart:GetAttribute("itemName"))
+                if itemName then
+                    for _, vname in pairs(valuableItems) do
+                        if itemName == vname then
+                            local click = item:FindFirstChildOfClass("ClickDetector") or mainPart:FindFirstChildOfClass("ClickDetector")
+                            if click then
+                                fireclickdetector(click)
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function stopItemAura()
+    if itemAuraConnection then
+        itemAuraConnection:Disconnect()
+        itemAuraConnection = nil
+        itemAuraTimer = 0
+    end
+end
+
+local function autoSellItems()
+    local sold = false
+    for _, v in pairs(items) do
+        if (v.type == "Holdable" and v.subtype == "gem" and v.sellPrice < 5000) or
+           (v.subtype == "valuable") or
+           (v.type == "Gun" and v.cost < 3999 and v.name ~= "Raygun") then
+            FireServer("equip", v.guid)
+            FireServer("sellItem", v.guid)
+            sold = true
+        end
+    end
+    return sold
+end
+
+local idleConnection
+local function updateIdleConnection()
+    if idleConnection then idleConnection:Disconnect(); idleConnection = nil end
+    if currentMode == "AFK" and not autoWorkEnabled then
+        local targetCF = getCurrentIdleCF()
+        idleConnection = RunService.Heartbeat:Connect(function()
+            if not busy and not maskBuying then
+                local root = getRoot(LocalPlayer.Character)
+                if root and root.Parent then
+                    root.CFrame = targetCF
+                    root.Velocity = Vector3.zero
+                    root.RotVelocity = Vector3.zero
+                end
+            end
+        end)
+    end
+end
+
+local function toggleAntiVoid(state)
+    if state then
+        if antivoidConnection then antivoidConnection:Disconnect() end
+        local destroyHeight = workspace.FallenPartsDestroyHeight
+        antivoidConnection = RunService.Stepped:Connect(function()
+            local char = LocalPlayer.Character
+            local root = getRoot(char)
+            if root and root.Position.Y <= destroyHeight + 25 then
+                root.Velocity = root.Velocity + Vector3.new(0, 250, 0)
+            end
+        end)
+    else
+        if antivoidConnection then antivoidConnection:Disconnect(); antivoidConnection = nil end
+    end
+end
+
+local function applyNoClip(character)
+    for _, part in pairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = false
+        end
+    end
+end
+
+local function toggleNoClip(state)
+    noclipEnabled = state
+    if state then
+        if LocalPlayer.Character then applyNoClip(LocalPlayer.Character) end
+        LocalPlayer.CharacterAdded:Connect(applyNoClip)
+    else
+        if LocalPlayer.Character then
+            for _, part in pairs(LocalPlayer.Character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = true
+                end
+            end
+        end
+    end
+end
+
+local function antiSit(character)
+    if not antiSitEnabled then return end
+    local hum = character:WaitForChild("Humanoid")
+    hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+    if antiSitConnection then antiSitConnection:Disconnect() end
+    antiSitConnection = hum:GetPropertyChangedSignal("Sit"):Connect(function()
+        if hum.Sit then hum.Sit = false end
+    end)
+    hum.Sit = false
+end
+
+local function toggleAntiSit(state)
+    antiSitEnabled = state
+    if state then
+        if LocalPlayer.Character then antiSit(LocalPlayer.Character) end
+        LocalPlayer.CharacterAdded:Connect(antiSit)
+    else
+        if antiSitConnection then
+            antiSitConnection:Disconnect()
+            antiSitConnection = nil
+        end
+        if LocalPlayer.Character then
+            local hum = LocalPlayer.Character:FindFirstChild("Humanoid")
+            if hum then hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true) end
+        end
+    end
+end
+
+local function setupAntiGrab()
+    local GrabHandler = require(ReplicatedStorage.devv.client.Handlers.GrabHandler)
+    local oldCheckValid = GrabHandler.CheckValid
+    local oldGrab = GrabHandler.Grab
+    GrabHandler.CheckValid = function(self, p29, p30)
+        if antiGrabEnabled and p29 == LocalPlayer then return false end
+        return oldCheckValid(self, p29, p30)
+    end
+    GrabHandler.Grab = function(self, p55)
+        if antiGrabEnabled and p55 == LocalPlayer then return end
+        return oldGrab(self, p55)
+    end
+end
+setupAntiGrab()
+
+local AutoGroup = Tabs.Main:AddLeftGroupbox('自动功能')
+AutoGroup:AddDropdown('modeSelect', {
+    Text = '农场模式',
+    Values = {'AFK', 'Normal'},
+    Default = 'Normal',
+    Callback = function(v)
+        currentMode = v
+        updateIdleConnection()
+    end
+})
+AutoGroup:AddDropdown('idleSelect', {
+    Text = '挂机位置',
+    Values = {'TeTraX'},
+    Default = 'TeTraX',
+    Callback = function(v)
+        currentIdleName = v
+        updateIdleConnection()
+    end
+})
+AutoGroup:AddDivider()
+AutoGroup:AddToggle('autoATM', { Text = '自动摧毁ATM', Default = false, Callback = function(s) FromATM = s end })
+AutoGroup:AddToggle('autoBank', { Text = '自动偷盗银行', Default = false, Callback = function(s) FromBank = s end })
+AutoGroup:AddToggle('autoCashRegister', {
+    Text = '自动收银机',
+    Desc = '依次攻击每个收银机，每个停留1秒',
+    Default = false,
+    Callback = function(s) autoCashRegister = s end
+})
+AutoGroup:AddToggle('autoGemRubble', {
+    Text = '自动炸珠宝店',
+    Desc = '用TNT炸开岩石（每30秒一次）',
+    Default = false,
+    Callback = function(s)
+        autoGemRubble = s
+        if not s then gemRubbleCooldown = 0 end
+    end
+})
+AutoGroup:AddToggle('treasureFarm', {
+    Text = '自动挖海盗宝藏',
+    Desc = '持有藏宝图时自动传送到海盗宝藏标记并挖掘',
+    Default = false,
+    Callback = function(s) treasureFarmEnabled = s end
+})
+AutoGroup:AddToggle('autoSafe', { Text = '自动打开保险', Default = false, Callback = function(s) autobx = s end })
+AutoGroup:AddToggle('unlockAura', {
+    Text = '开锁光环',
+    Default = false,
+    Callback = function(s)
+        autoUnlockEnabled = s
+        if s then startUnlockAura() else stopUnlockAura() end
+    end
+})
+AutoGroup:AddToggle('cleanAura', {
+    Text = '打扫光环',
+    Desc = '雇佣工作后自动打扫垃圾',
+    Default = false,
+    Callback = function(s) autoCleanEnabled = s end
+})
+AutoGroup:AddToggle('autoWork', {
+    Text = '自动工作',
+    Desc = '持续传送到鞋店打工并清理垃圾',
+    Default = false,
+    Callback = function(s)
+        autoWorkEnabled = s
+        updateIdleConnection()
+    end
+})
+AutoGroup:AddToggle('cashAura', {
+    Text = '现金光环',
+    Default = false,
+    Callback = function(s)
+        cashAuraEnabled = s
+        if s then startCashAura() else stopCashAura() end
+    end
+})
+AutoGroup:AddToggle('itemAura', {
+    Text = '物品光环',
+    Default = false,
+    Callback = function(s)
+        itemAuraEnabled = s
+        if s then startItemAura() else stopItemAura() end
+    end
+})
+AutoGroup:AddToggle('autoSell', {
+    Text = '自动售卖全部物品',
+    Default = false,
+    Callback = function(Value)
+        autoSellEnabled = Value
+        if autoSellTask then
+            task.cancel(autoSellTask)
+            autoSellTask = nil
+        end
+        if Value then
+            autoSellTask = task.spawn(function()
+                while autoSellEnabled do
+                    pcall(autoSellItems)
+                    task.wait(0.1)
+                end
+            end)
+        end
+    end
+})
+AutoGroup:AddToggle('autoRemove', { Text = '自动移除垃圾', Default = false, Callback = function(s) remls = s end })
+AutoGroup:AddToggle('autoConsume', { Text = '自动使用消耗品', Default = false, Callback = function(s) autouse = s end })
+
+local FindGroup = Tabs.Main:AddRightGroupbox('寻找物品')
+FindGroup:AddToggle('autoPickVeryRare', {
+    Text = '自动捡最稀有物品',
+    Default = false,
+    Callback = function(state)
+        getgenv().AutoPickVeryRare = state
+        if not state then return end
+        task.spawn(function()
+            local Players = game:GetService("Players")
+            local localPlayer = Players.LocalPlayer
+            local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+            local rootPart = character:WaitForChild("HumanoidRootPart")
+            local targetItems = {
+                "Dollar Balloon", "Heart Crossbow", "Void Gem", "Diamond",
+                "Nuclear Missile Launcher", "NextBot Grenade", "Rollie",
+                "Gold Crown", "Dark Matter Gem", "Diamond Glock",
+                "Diamond Banana Peel", "Spirit Kunai", "Kunai",
+                "Purple Lucky Block", "Snowflake Balloon", "Suitcase Nuke",
+                "Nuke Launcher", "Easter Basket", "Gold Cup",
+                "Pearl Necklace",  "Spectral Scythe",
+                "Bunny Balloon", "Ghost Balloon", "Clover Balloon",
+                "Bat Balloon", "Gold Clover Balloon", "Golden Rose",
+                "Black Rose", "Heart Balloon", "Skull Balloon",
+                "Candy Cane", "Diamond Glock", "Nuke Case",
+                "Pulse Rifle", "Trident", "El Fuego"
+            }
+            while getgenv().AutoPickVeryRare do
+                task.wait(0.05)
+                if not getgenv().AutoPickVeryRare then break end
+                if not rootPart or not rootPart:IsDescendantOf(game) then
+                    character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+                    rootPart = character:WaitForChild("HumanoidRootPart")
+                end
+                local itemFolder = game.Workspace:FindFirstChild("Game")
+                if not itemFolder then continue end
+                local entities = itemFolder:FindFirstChild("Entities")
+                if not entities then continue end
+                local itemPickup = entities:FindFirstChild("ItemPickup")
+                if not itemPickup then continue end
+                for _, l in pairs(itemPickup:GetChildren()) do
+                    if not getgenv().AutoPickVeryRare then break end
+                    for _, v in pairs(l:GetChildren()) do
+                        if v:IsA("MeshPart") or v:IsA("Part") then
+                            local prompt = v:FindFirstChildOfClass("ProximityPrompt")
+                            if prompt and table.find(targetItems, prompt.ObjectText) then
+                                if getgenv().BlockRedCardRoom and (v.Position - getgenv().RedCardRoomPos).Magnitude <= getgenv().BlockRadius then continue end
+                                rootPart.CFrame = v.CFrame + Vector3.new(0, 2, 0)
+                                prompt.RequiresLineOfSight = false
+                                prompt.HoldDuration = 0
+                                task.wait(0.03)
+                                if fireproximityprompt then
+                                    fireproximityprompt(prompt)
+                                else
+                                    firesignal(prompt.Triggered)
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+})
+FindGroup:AddToggle('autoPickBalloon', {
+    Text = '自动捡气球',
+    Default = false,
+    Callback = function(state)
+        getgenv().AutoPickComponent = state
+        if not state then return end
+        task.spawn(function()
+            local Players = game:GetService("Players")
+            local localPlayer = Players.LocalPlayer
+            local character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+            local rootPart = character:WaitForChild("HumanoidRootPart")
+            local targetItems = {
+                "Bat Balloon", "Bunny Balloon", "Clover Balloon",
+                "Ghost Balloon", "Gold Clover Balloon", "Heart Balloon",
+                "Skull Balloon"
+            }
+            while getgenv().AutoPickComponent do
+                task.wait(0.05)
+                if not getgenv().AutoPickComponent then break end
+                if not rootPart or not rootPart:IsDescendantOf(game) then
+                    character = localPlayer.Character or localPlayer.CharacterAdded:Wait()
+                    rootPart = character:WaitForChild("HumanoidRootPart")
+                end
+                local itemFolder = game.Workspace:FindFirstChild("Game")
+                if not itemFolder then continue end
+                local entities = itemFolder:FindFirstChild("Entities")
+                if not entities then continue end
+                local itemPickup = entities:FindFirstChild("ItemPickup")
+                if not itemPickup then continue end
+                for _, l in pairs(itemPickup:GetChildren()) do
+                    if not getgenv().AutoPickComponent then break end
+                    for _, v in pairs(l:GetChildren()) do
+                        if v:IsA("MeshPart") or v:IsA("Part") then
+                            local prompt = v:FindFirstChildOfClass("ProximityPrompt")
+                            if prompt and table.find(targetItems, prompt.ObjectText) then
+                                if getgenv().BlockRedCardRoom and (v.Position - getgenv().RedCardRoomPos).Magnitude <= getgenv().BlockRadius then continue end
+                                rootPart.CFrame = v.CFrame + Vector3.new(0, 2, 0)
+                                prompt.RequiresLineOfSight = false
+                                prompt.HoldDuration = 0
+                                task.wait(0.03)
+                                if fireproximityprompt then
+                                    fireproximityprompt(prompt)
+                                else
+                                    firesignal(prompt.Triggered)
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    end
+})
+FindGroup:AddToggle('findPrinter', { Text = '自动寻找印钞机', Default = false, Callback = function(s) automoney = s end })
+FindGroup:AddToggle('findGems', { Text = '自动寻找普通宝石', Default = false, Callback = function(s) autoptbs = s end })
+FindGroup:AddToggle('findRareGems', { Text = '自动寻找稀有宝石', Default = false, Callback = function(s) autoxybs = s end })
+FindGroup:AddToggle('findCard', { Text = '自动寻找红卡', Default = false, Callback = function(s) card = s end })
+
+local DefenseGroup = Tabs.Main:AddLeftGroupbox('防护/战斗')
+DefenseGroup:AddDropdown('maskSelect', {
+    Text = '口罩选择',
+    Values = {'外科医生口罩'},
+    Default = '外科医生口罩',
+    Callback = function(v)
+        selectedMaskType = v
+        maskAutoBuy = true
+    end
+})
+DefenseGroup:AddToggle('autoMask', { Text = '自动戴口罩', Default = false, Callback = function(s) autokz = s end })
+DefenseGroup:AddToggle('autoVest', { Text = '自动穿甲', Default = false, Callback = function(s) autovest = s end })
+DefenseGroup:AddToggle('autoHeal', { Text = '自动回血', Default = false, Callback = function(s) autohealth = s end })
+DefenseGroup:AddToggle('antiSit', { Text = '反坐下', Default = true, Callback = toggleAntiSit })
+DefenseGroup:AddToggle('antiGrab', { Text = '防抓取', Default = true, Callback = function(s) antiGrabEnabled = s end })
+DefenseGroup:AddToggle('antiIdle', { Text = '防挂机', Default = true, Callback = function(s) antiIdle = s end })
+DefenseGroup:AddToggle('antiVoid', { Text = '防虚空', Default = false, Callback = toggleAntiVoid })
+DefenseGroup:AddToggle('noClip', { Text = '穿墙', Default = false, Callback = toggleNoClip })
+DefenseGroup:AddToggle('antiAdmin', { Text = '反管理', Default = false, Callback = function(s) AntiAdmin = s end })
+DefenseGroup:AddButton('不允许战斗中', function()
+    local combatIndicator = require(ReplicatedStorage.devv.client.Helpers.ui.combatIndicator)
+    hookfunction(combatIndicator.isInCombat, function() return false end)
+    hookfunction(combatIndicator.enterCombat, function() end)
+end)
+DefenseGroup:AddDivider()
+DefenseGroup:AddToggle('fastInteractToggle', {
+    Text = '快速互动',
+    Default = false,
+    Callback = function(state)
+        if state then
+            game.ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
+                prompt.HoldDuration = 0
+            end)
+        end
+    end
+})
+DefenseGroup:AddToggle('fovToggle', {
+    Text = '扩大视野',
+    Default = false,
+    Callback = function(v)
+        if v then
+            fovConnection = RunService.Heartbeat:Connect(function()
+                workspace.CurrentCamera.FieldOfView = 120
+            end)
+        else
+            if fovConnection then
+                fovConnection:Disconnect()
+                fovConnection = nil
+            end
+        end
+    end
+})
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if autoCleanEnabled and not busy and not bankCashExists() then
+            local rubbishFolder = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Local") and workspace.Game.Local:FindFirstChild("Rubbish")
+            if rubbishFolder then
+                for _, v in pairs(rubbishFolder:GetChildren()) do
+                    local guid = v:GetAttribute("guid")
+                    if guid then
+                        Signal.FireServer("cleanRubbish", guid)
+                        v:Destroy()
+                    end
+                end
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.5) do
+        if treasureFarmEnabled and not busy and not bankCashExists() then
+            local char = LocalPlayer.Character
+            local root = getRoot(char)
+            if not root then continue end
+            local equippedItem = v3item.inventory.getEquippedItem()
+            if equippedItem and equippedItem.name == "Treasure Map" then
+                local debrisFolder = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Local") and workspace.Game.Local:FindFirstChild("Debris")
+                if debrisFolder then
+                    for _, treasure in pairs(debrisFolder:GetChildren()) do
+                        if treasure.Name == "TreasureMarker" then
+                            local lockConn
+                            lockConn = RunService.Heartbeat:Connect(function()
+                                if root and root.Parent then
+                                    root.CFrame = treasure.CFrame
+                                    root.Velocity = Vector3.zero
+                                    root.RotVelocity = Vector3.zero
+                                end
+                            end)
+                            task.wait(0.1)
+                            local prompt = treasure:FindFirstChild("ProximityPrompt", true)
+                            if prompt then
+                                fireproximityprompt(prompt)
+                            end
+                            if lockConn then lockConn:Disconnect() end
+                            task.wait(0.2)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.8) do
+        if autoWorkEnabled and not busy and not bankCashExists() then
+            local root = getRoot(LocalPlayer.Character)
+            if not root then continue end
+            local targetCF = CFrame.new(1432.93445 + 0.5, 1.09644604, -367.879089 - 0.5) * CFrame.Angles(math.rad(90), math.rad(15), math.rad(90))
+            local lockConn
+            lockConn = RunService.Heartbeat:Connect(function()
+                if root and root.Parent then
+                    root.CFrame = targetCF
+                    root.Velocity = Vector3.zero
+                    root.RotVelocity = Vector3.zero
+                end
+            end)
+            local jobPrompt = workspace:FindFirstChild("Jobs") and workspace.Jobs:FindFirstChild("ShoeStore") and workspace.Jobs.ShoeStore:FindFirstChild("Triggers") and workspace.Jobs.ShoeStore.Triggers:FindFirstChild("BeginJobTrigger")
+            if jobPrompt then
+                local prox = jobPrompt:FindFirstChild("ProximityPrompt")
+                if prox then
+                    prox.RequiresLineOfSight = false
+                    prox.HoldDuration = 0
+                    fireproximityprompt(prox)
+                end
+            end
+            local rubbish = workspace:FindFirstChild("Game") and workspace.Game:FindFirstChild("Local") and workspace.Game.Local:FindFirstChild("Rubbish")
+            if rubbish then
+                for _, v in pairs(rubbish:GetChildren()) do
+                    local g = v:GetAttribute("guid")
+                    if g then
+                        Signal.FireServer("cleanRubbish", g)
+                        v:Destroy()
+                    end
+                end
+            end
+            task.wait(0.05)
+            if lockConn then lockConn:Disconnect() end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if autouse then
+        for _, v in pairs(items) do
+            if v.type == "Consumable" and v.subtype ~= "vest" and v.subtype ~= "food" and v.name ~= "Lockpick" then
+                FireServer("equip", v.guid)
+                FireServer("useConsumable", v.guid)
+                FireServer("removeItem", v.guid)
+            end
+        end
+    end
+    if remls then
+        local garbageItems = {"Topaz", "Emerald Ring", "Topaz Ring", "Amethyst Ring", "Emerald"}
+        local keepThrowables = {"Ninja Star", "Tomahawk", "Frag", "Banana Peel", "TNT"}
+        for _, v in pairs(items) do
+            local shouldRemove = false
+            if v.type == "Consumable" and v.subtype == "food" then
+                shouldRemove = true
+            end
+            if v.type == "Throwable" then
+                local isKept = false
+                for _, keepName in pairs(keepThrowables) do
+                    if v.name == keepName then
+                        isKept = true
+                        break
+                    end
+                end
+                if not isKept then
+                    shouldRemove = true
+                end
+            end
+            for _, garbageName in pairs(garbageItems) do
+                if v.name == garbageName then
+                    shouldRemove = true
+                    break
+                end
+            end
+            if shouldRemove then
+                FireServer("removeItem", v.guid)
+            end
+        end
+    end
+    if autokz and maskAutoBuy then
+        local char = LocalPlayer.Character
+        if char and not char:FindFirstChild(maskNames[selectedMaskType]) and not maskBuying then
+            task.spawn(buyMaskIfNeeded)
+        end
+    end
+    if autovest and not busy then
+        local armor = LocalPlayer:GetAttribute("armor")
+        if not armor or armor <= 0 then
+            local lightGuid = getGuid("Light Vest")
+            if not lightGuid then
+                local root = getRoot(LocalPlayer.Character)
+                if root then
+                    busy = true
+                    local originalCF = root.CFrame
+                    root.CFrame = vestBuyLocation
+                    task.wait(0.01)
+                    InvokeServer("attemptPurchase", "Light Vest")
+                    task.wait(0.01)
+                    refreshItems()
+                    root.CFrame = originalCF
+                    busy = false
+                end
+            else
+                FireServer("equip", lightGuid)
+                FireServer("useConsumable", lightGuid)
+                FireServer("removeItem", lightGuid)
+            end
+        end
+    end
+    if autohealth and not busy then
+        local char = LocalPlayer.Character
+        if char then
+            local humanoid = char:FindFirstChild("Humanoid")
+            if humanoid and humanoid.Health > 0 and humanoid.Health < humanoid.MaxHealth then
+                local bandage = getGuid("Bandage")
+                if not bandage then
+                    local root = getRoot(char)
+                    if root then
+                        busy = true
+                        local originalCF = root.CFrame
+                        root.CFrame = bandageBuyLocation
+                        task.wait(0.01)
+                        InvokeServer("attemptPurchase", "Bandage")
+                        task.wait(0.01)
+                        refreshItems()
+                        root.CFrame = originalCF
+                        busy = false
+                    end
+                else
+                    FireServer("equip", bandage)
+                    FireServer("useConsumable", bandage)
+                    FireServer("removeItem", bandage)
+                end
+            end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    if AntiAdmin then
+        for _, p in Players:GetPlayers() do
+            if p:GetAttribute("clanId") == "6557c057b60ffcc7226f532c" then
+                LocalPlayer:Kick('[Anti Admin] Admin UserName = '.. p.Name)
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if FromATM and not busy then
+            busy = true
+            pcall(runATMPhase)
+            busy = false
+        end
+        if FromBank and not busy then
+            busy = true
+            pcall(tryBankHeist)
+            busy = false
+        end
+        if autoCashRegister and not busy then
+            busy = true
+            pcall(executeCashRegister)
+            busy = false
+        end
+        if autoGemRubble and not busy and (tick() - gemRubbleCooldown >= gemRubbleCooldownTime) then
+            busy = true
+            pcall(tryGemRubble)
+            gemRubbleCooldown = tick()
+            busy = false
+        end
+        task.wait(0.5)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if (autoxybs or autoptbs or automoney or card) and not busy and not bankCashExists() then
+            busy = true
+            while runItemFindPhase() do task.wait() end
+            busy = false
+        end
+        if autobx and not busy and not bankCashExists() then
+            busy = true
+            while autobx do
+                if not runSafePhase() then break end
+                task.wait(0.1)
+            end
+            busy = false
+        end
+        task.wait(0.5)
+    end
+end)
+
+local function onCharacterAdded(character)
+    if autokz then
+        task.spawn(buyMaskIfNeeded)
+    end
+    if antiSitEnabled then
+        antiSit(character)
+    end
+    if noclipEnabled then
+        applyNoClip(character)
+    end
+end
+if LocalPlayer.Character then
+    onCharacterAdded(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(onCharacterAdded)
+
+LocalPlayer.Idled:Connect(function()
+    if antiIdle then
+        VirtualUser:Button2Down(Vector2.new(0,0), Camera.CFrame)
+        task.wait(1)
+        VirtualUser:Button2Up(Vector2.new(0,0), Camera.CFrame)
+    end
+end)
+
+if antiSitEnabled then
+    toggleAntiSit(true)
+end
+
+task.spawn(function()
+    while task.wait() do
+        local d = workspace:FindFirstChild("BankRobbery")
+        if not d then continue end
+        local e = d:FindFirstChild("BankCash")
+        if not e then continue end
+        local f = LocalPlayer.Character
+        if not f then continue end
+        local g = f:FindFirstChild("HumanoidRootPart") or f.PrimaryPart
+        if not g then continue end
+        local h = e:FindFirstChild("Main")
+        if not h then continue end
+        if (g.Position - h.Position).Magnitude > 35 then continue end
+        Signal.FireServer("stea\211\143BankCash")
+    end
+end)
+
+local UIGroup = Tabs["UI Settings"]:AddLeftGroupbox("Debug")
+UIGroup:AddToggle("KeybindMenuOpen", {
+    Text = "shortcut menu",
+    Default = Library.KeybindFrame.Visible,
+    Callback = function(v) Library.KeybindFrame.Visible = v end
+})
+UIGroup:AddToggle("ShowCustomCursor", {
+    Text = "custom cursors",
+    Default = true,
+    Callback = function(v) Library.ShowCustomCursor = v end
+})
+UIGroup:AddDropdown("NotificationSide", {
+    Values = {"Left", "Right"},
+    Default = "Right",
+    Text = "informer location",
+    Callback = function(v) Library:SetNotifySide(v) end
+})
+UIGroup:AddDropdown("DPIDropdown", {
+    Values = {"25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%"},
+    Default = "100%",
+    Text = "UI Size",
+    Callback = function(v)
+        v = v:gsub("%%", "")
+        Library:SetDPIScale(tonumber(v))
+    end
+})
+UIGroup:AddDivider()
+UIGroup:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", {
+    Default = "RightShift",
+    NoUI = true,
+    Text = "Menu keybind"
+})
+UIGroup:AddButton("Destroy UI", function() Library:Unload() end)
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({"MenuKeybind"})
+ThemeManager:SetFolder("MyScriptHub")
+SaveManager:SetFolder("MyScriptHub/specific-game")
+SaveManager:SetSubFolder("specific-place")
+SaveManager:BuildConfigSection(Tabs["UI Settings"])
+ThemeManager:ApplyToTab(Tabs["UI Settings"])
+SaveManager:LoadAutoloadConfig()
+
+updateIdleConnection()
